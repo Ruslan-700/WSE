@@ -1234,31 +1234,16 @@ static int db_create_collation(lua_State *L) {
     return 0;
 }
 
-/* Thanks to Wolfgang Oertl...
+/* wse mod. Extension loading is a native DLL load that bypasses the IO sandbox
+** (the path never goes through get_sandboxed_path), so it is refused. Enabling
+** it would also enable the SQL function load_extension(). Extension loading
+** stays off, which is SQLite's default; the call keeps the stock return shape
+** so assert(db:load_extension(...)) fails with a message.
 */
 static int db_load_extension(lua_State *L) {
-    sdb *db=lsqlite_checkdb(L,1);
-    const char *extname=luaL_optstring(L,2,NULL);
-    const char *entrypoint=luaL_optstring(L,3,NULL);
-    int result;
-    char *errmsg = NULL;
-
-    if (extname == NULL) {
-        result = sqlite3_enable_load_extension(db->db,0); /* disable extension loading */
-    }
-    else {
-        sqlite3_enable_load_extension(db->db,1); /* enable extension loading */
-        result = sqlite3_load_extension(db->db,extname,entrypoint,&errmsg);
-    }
-
-    if (result == SQLITE_OK) {
-        lua_pushboolean(L,1);
-        return 1;
-    }
-
-    lua_pushboolean(L,0); /* so, assert(load_extension(...)) works */
-    lua_pushstring(L,errmsg);
-    sqlite3_free(errmsg);
+    lsqlite_checkdb(L,1);
+    lua_pushboolean(L,0);
+    lua_pushstring(L,"load_extension is disabled by the WSE Lua sandbox");
     return 2;
 }
 
