@@ -115,4 +115,12 @@ void WSEInputOperationsContext::OnLoad()
 	RegisterOperation("game_key_released", GameKeyReleased, Client, Cf | Fail, 1, 2,
 		"Fails if <0> wasn't released in the current frame",
 		"game_key_no", "bypass_console_check");
+
+	RegisterOperation("game_key_set_disabled", nullptr, Client, WSE2, 2, 2,
+		"Non-zero <1> stops the game from acting on <0> in missions, so its key can be given to the module's own control; 0 gives it back. Only the mission view is affected: the map, menus and windows opened over the mission still use the key. The operations game_key_is_down, game_key_clicked and game_key_released still report it. Every mission starts with all keys enabled",
+		"game_key_no", "value");
+
+	RegisterOperation("game_key_is_disabled", nullptr, Client, Cf | Fail | WSE2, 1, 1,
+		"Fails if <0> is not disabled with game_key_set_disabled",
+		"game_key_no");
 }

@@ -957,4 +957,16 @@ void WSEAgentOperationsContext::OnLoad()
 	RegisterOperation("agent_has_piercing", nullptr, Both, Cf | WSE2, 1, 1,
 		"Fails if the <0> has piercing projectiles disabled.",
 		"agent_no");
+
+	RegisterOperation("agent_set_bone_rotation", nullptr, Both, WSE2, 3, 4,
+		"Rotates <0>'s <1> by the rotation of <2>, given in the agent's own frame (x - right, y - forward, z - up) and applied at the bone's origin; the bones below it follow. It adds to the engine's own turn of the bone, such as the bend for looking up and down. Setting it again replaces the previous rotation for that bone; a rotation of zero removes it. <3> blends from the current rotation (default 0 - at once). Hitboxes and the point missiles are shot from follow the bones. Local to the machine it is called on: in multiplayer call it on the server (hitboxes) and on every client (what players see).",
+		"agent_no", "bone_no", "position_register", "blend_time_ms");
+
+	RegisterOperation("agent_clear_bone_rotations", nullptr, Both, WSE2, 1, 2,
+		"Removes every rotation set with agent_set_bone_rotation from <0>, blending back over <1> (default 0 - at once). Local to the machine it is called on.",
+		"agent_no", "blend_time_ms");
+
+	RegisterOperation("agent_add_view_rotation", nullptr, Both, WSE2, 3, 4,
+		"Turns the view of the player controlling <0> by <1> degrees (positive - up) and <2> degrees (positive - left), spread over <3> (default 0 - at once). Calls that overlap add up. Aim and look direction follow the view. In multiplayer call it on the server. A multiplayer client's own call does nothing, so a client's scripts cannot use it to aim.",
+		"agent_no", "pitch_fixed_point", "yaw_fixed_point", "duration_ms");
 }
