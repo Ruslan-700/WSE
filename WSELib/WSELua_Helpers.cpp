@@ -34,7 +34,7 @@ void gPrintf(const char *format, ...)
 	gPrint(buf);
 }
 
-void gPrintf(const std::string &format, ...)
+void gPrintf(std::string format, ...)
 {
 	char buf[1000];
 	va_list args;
