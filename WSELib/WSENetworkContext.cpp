@@ -1,35 +1,86 @@
 #include "WSENetworkContext.h"
 
+#include <string>
+#include <vector>
+
 #include <winhttp.h>
 #include "fmod.h"
 #include "WSE.h"
 
+namespace
+{
+	struct HttpRequestTarget
+	{
+		std::wstring host;
+		std::wstring path;
+		INTERNET_PORT port;
+		DWORD flags;
+	};
+
+	// Splits a URL into the pieces WinHTTP needs. Accepts http:// and https://,
+	// an explicit port (http://host:8080/path) and URLs without a scheme (which
+	// are treated as http). Returns false when the URL can't be used, in which
+	// case nothing is sent and the request is reported as failed.
+	bool ParseHttpRequestTarget(const rgl::string &url, HttpRequestTarget &target)
+	{
+		wchar_t *raw = url.to_utf8();
+		std::wstring wide(raw);
+		rgl::_delete_vec(raw);
+
+		if (wide.empty())
+			return false;
+
+		if (wide.find(L"://") == std::wstring::npos)
+			wide = L"http://" + wide;
+
+		const size_t capacity = wide.length() + 1;
+		std::vector<wchar_t> host(capacity, 0);
+		std::vector<wchar_t> path(capacity, 0);
+		std::vector<wchar_t> extra(capacity, 0);
+
+		URL_COMPONENTS components;
+		ZeroMemory(&components, sizeof(components));
+
+		components.dwStructSize = sizeof(components);
+		components.lpszHostName = host.data();
+		components.dwHostNameLength = (DWORD)capacity;
+		components.lpszUrlPath = path.data();
+		components.dwUrlPathLength = (DWORD)capacity;
+		components.lpszExtraInfo = extra.data();
+		components.dwExtraInfoLength = (DWORD)capacity;
+
+		if (!WinHttpCrackUrl(wide.c_str(), (DWORD)wide.length(), 0, &components))
+			return false;
+
+		if (components.nScheme != INTERNET_SCHEME_HTTP && components.nScheme != INTERNET_SCHEME_HTTPS)
+			return false;
+
+		if (components.dwHostNameLength == 0 || components.nPort == 0)
+			return false;
+
+		target.host.assign(host.data(), components.dwHostNameLength);
+		target.path.assign(path.data(), components.dwUrlPathLength);
+
+		if (target.path.empty())
+			target.path = L"/";
+
+		// The query string (and fragment) isn't part of lpszUrlPath.
+		target.path.append(extra.data(), components.dwExtraInfoLength);
+		target.port = components.nPort;
+		target.flags = components.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0;
+		return true;
+	}
+}
+
 bool WSENetworkContext::http_request(const rgl::string &url, rgl::string &response, rgl::string &user_agent, int timeout)
 {
 	bool error = true;
-	int hostIndex = url.index_of("//");
 
-	if (hostIndex >= 0)
-		hostIndex += 2;
-	else
-		hostIndex = 0;
+	HttpRequestTarget target;
 
-	int hostEndIndex;
-	int pathIndex = url.index_of('/', hostIndex);
+	if (!ParseHttpRequestTarget(url, target))
+		return true;
 
-	if (pathIndex >= 0)
-	{
-		hostEndIndex = pathIndex;
-		pathIndex += 1;
-	}
-	else
-	{
-		pathIndex = url.length();
-		hostEndIndex = pathIndex;
-	}
-
-	wchar_t *host = url.substr(hostIndex, hostEndIndex).to_utf8();
-	wchar_t *path = url.substr(pathIndex, url.length()).to_utf8();
 	wchar_t *userAgent = user_agent.to_utf8();
 	HINTERNET session = NULL;
 	HINTERNET connect = NULL;
@@ -38,10 +89,10 @@ bool WSENetworkContext::http_request(const rgl::string &url, rgl::string &respon
 	session = WinHttpOpen(userAgent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0); // vanilla: honours the WinHTTP proxy (netsh winhttp)
 
 	if (session)
-		connect = WinHttpConnect(session, host, INTERNET_DEFAULT_PORT, 0);
+		connect = WinHttpConnect(session, target.host.c_str(), target.port, 0);
 
 	if (connect)
-		request = WinHttpOpenRequest(connect, NULL, path, NULL, WINHTTP_NO_REFERER, NULL, 0);
+		request = WinHttpOpenRequest(connect, NULL, target.path.c_str(), NULL, WINHTTP_NO_REFERER, NULL, target.flags);
 	
 	if (request)
 	{
@@ -79,37 +130,18 @@ bool WSENetworkContext::http_request(const rgl::string &url, rgl::string &respon
 	if (connect) WinHttpCloseHandle(connect);
 	if (session) WinHttpCloseHandle(session);
 	rgl::_delete_vec(userAgent);
-	rgl::_delete_vec(path);
-	rgl::_delete_vec(host);
 	return error;
 }
 
 bool WSENetworkContext::http_post_request(const rgl::string &url, rgl::string &response, rgl::string &user_agent, int timeout, rgl::string &post_data)
 {
 	bool error = true;
-	int hostIndex = url.index_of("//");
 
-	if (hostIndex >= 0)
-		hostIndex += 2;
-	else
-		hostIndex = 0;
+	HttpRequestTarget target;
 
-	int hostEndIndex;
-	int pathIndex = url.index_of('/', hostIndex);
+	if (!ParseHttpRequestTarget(url, target))
+		return true;
 
-	if (pathIndex >= 0)
-	{
-		hostEndIndex = pathIndex;
-		pathIndex += 1;
-	}
-	else
-	{
-		pathIndex = url.length();
-		hostEndIndex = pathIndex;
-	}
-
-	wchar_t *host = url.substr(hostIndex, hostEndIndex).to_utf8();
-	wchar_t *path = url.substr(pathIndex, url.length()).to_utf8();
 	wchar_t *userAgent = user_agent.to_utf8();
 	HINTERNET session = NULL;
 	HINTERNET connect = NULL;
@@ -118,10 +150,10 @@ bool WSENetworkContext::http_post_request(const rgl::string &url, rgl::string &r
 	session = WinHttpOpen(userAgent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0); // vanilla: honours the WinHTTP proxy (netsh winhttp)
 
 	if (session)
-		connect = WinHttpConnect(session, host, INTERNET_DEFAULT_PORT, 0);
+		connect = WinHttpConnect(session, target.host.c_str(), target.port, 0);
 
 	if (connect)
-		request = WinHttpOpenRequest(connect, L"POST", path, NULL, WINHTTP_NO_REFERER, NULL, 0);
+		request = WinHttpOpenRequest(connect, L"POST", target.path.c_str(), NULL, WINHTTP_NO_REFERER, NULL, target.flags);
 
 	if (request)
 	{
@@ -163,8 +195,6 @@ bool WSENetworkContext::http_post_request(const rgl::string &url, rgl::string &r
 	if (connect) WinHttpCloseHandle(connect);
 	if (session) WinHttpCloseHandle(session);
 	rgl::_delete_vec(userAgent);
-	rgl::_delete_vec(path);
-	rgl::_delete_vec(host);
 	return error;
 }
 

@@ -1,5 +1,8 @@
 # Changelog
 
+## v4.12.5
+- `send_message_to_url_advanced` and `send_post_message_to_url_advanced` now honour the URL scheme and an explicit port (`https://`, `http://host:8080/path?x=1`) and send a proper request target (leading `/`, query string preserved).
+
 ## v4.12.4
 - HTTP requests from wse operations now use the system proxy, as vanilla does.
 - Fixed `missile_get_cur_position` operation.

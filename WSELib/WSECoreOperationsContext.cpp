@@ -759,7 +759,7 @@ void WSECoreOperationsContext::OnLoad()
 		"lod_level");
 	
 	RegisterOperation("send_message_to_url_advanced", SendMessageToUrlAdvanced, Both, None, 2, 6,
-		"Sends a HTTP request to <0> with <1>. If the request succeeds, <2> will be called. The script will behave like game_receive_url_response, unless <4> is non-zero, in which case the script will receive no arguments and s0 will contain the full response. If the request fails, <3> will be called.",
+		"Sends a HTTP request to <0> with <1>. <0> may be an http:// or https:// URL and may contain an explicit port (for example http://example.com:8080/api?x=1). If the request succeeds, <2> will be called. The script will behave like game_receive_url_response, unless <4> is non-zero, in which case the script will receive no arguments and s0 will contain the full response. If the request fails, <3> will be called.",
 		"url_string", "user_agent_string", "success_callback_script_no", "failure_callback_script_no", "skip_parsing", "timeout");
 	
 	RegisterOperation("mtsrand", Mtsrand, Both, None, 1, 1,
@@ -816,7 +816,7 @@ void WSECoreOperationsContext::OnLoad()
 		"format", "file");
 
 	RegisterOperation("send_post_message_to_url_advanced", SendPostMessageToUrlAdvanced, Both, None, 3, 7,
-		"Sends a HTTP POST (application/x-www-form-urlencoded) request to <0> with <1> and <2>. If the request succeeds, <3> will be called. The script will behave like game_receive_url_response, unless <5> is non-zero, in which case the script will receive no arguments and s0 will contain the full response. If the request fails, <4> will be called.",
+		"Sends a HTTP POST (application/x-www-form-urlencoded) request to <0> with <1> and <2>. <0> may be an http:// or https:// URL and may contain an explicit port (for example http://example.com:8080/api?x=1). If the request succeeds, <3> will be called. The script will behave like game_receive_url_response, unless <5> is non-zero, in which case the script will receive no arguments and s0 will contain the full response. If the request fails, <4> will be called.",
 		"url_string", "user_agent_string", "post_data", "success_callback_script_no", "failure_callback_script_no", "skip_parsing", "timeout");
 
 	RegisterOperation("set_random_seed", SetRandomSeed, Both, None, 1, 1,
