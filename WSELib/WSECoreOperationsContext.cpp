@@ -277,6 +277,28 @@ void SetForcedLod(WSECoreOperationsContext *context)
 		entity->flags = (entity->flags & ~0xF0) | (level << 4);
 }
 
+void SendMessageToUrl(WSECoreOperationsContext *context)
+{
+	rgl::string text;
+	bool encode;
+
+	context->ExtractString(text, "", false);
+	context->ExtractBoolean(encode);
+
+	HTTPConnection *conn = new HTTPConnection;
+
+	warband->basic_game.parse_string(conn->m_url, text, encode);
+	conn->m_user_agent = "Mount Blade HTTP";
+	conn->m_success_script_no = warband->script_manager.mapped_scripts[SCRIPT_GAME_RECEIVE_URL_RESPONSE];
+	conn->m_failure_script_no = -1;
+	conn->m_raw = false;
+	conn->m_timeout = 10;
+	conn->m_post_data = "";
+	conn->m_post = false;
+	conn->m_vanilla_reply = true;
+	StartHTTPRequest(conn);
+}
+
 void SendMessageToUrlAdvanced(WSECoreOperationsContext *context)
 {
 	HTTPConnection *conn = new HTTPConnection;
@@ -290,8 +312,10 @@ void SendMessageToUrlAdvanced(WSECoreOperationsContext *context)
 	conn->m_post_data = "";
 	conn->m_post = false;
 
-	HANDLE hThread = CreateThread(NULL, 0, HTTPRequestThread, conn, 0, NULL);
-	if (hThread) CloseHandle(hThread);
+	if (conn->m_timeout == 0) // as WSE2: 0 means the default, not "wait forever"
+		conn->m_timeout = 10;
+
+	StartHTTPRequest(conn);
 }
 
 void SendPostMessageToUrlAdvanced(WSECoreOperationsContext *context)
@@ -307,8 +331,10 @@ void SendPostMessageToUrlAdvanced(WSECoreOperationsContext *context)
 	context->ExtractValue(conn->m_timeout, 10);
 	conn->m_post = true;
 
-	HANDLE hThread = CreateThread(NULL, 0, HTTPRequestThread, conn, 0, NULL);
-	if (hThread) CloseHandle(hThread);
+	if (conn->m_timeout == 0) // as WSE2: 0 means the default, not "wait forever"
+		conn->m_timeout = 10;
+
+	StartHTTPRequest(conn);
 }
 
 void Mtsrand(WSECoreOperationsContext *context)
@@ -662,6 +688,10 @@ void WSECoreOperationsContext::OnLoad()
 	DefineOperation(18, "try_for_dict_keys", Control, 2, 2,
 		"Loops through keys of <2>",
 		"cur_key_string_register", "dict");
+
+	ReplaceOperation(380, "send_message_to_url", SendMessageToUrl, Both, None, 1, 2,
+		"Sends a HTTP request to <0>, URL-encoding its {} substitutions when <1> is non-zero. <0> may name a port (http://example.com:8080/api?x=1); https:// uses HTTPS and falls back to plain HTTP if the secure connection can't be made (no fallback when a port is given). The reply goes to game_receive_url_response; a failed request is answered with the text ERROR.",
+		"string_id", "encode_url");
 	
 	ReplaceOperation(1004, "is_vanilla_warband", IsVanillaWarband, Both, Cf, 0, 0,
 		"Fails only when WSE is running");
@@ -759,7 +789,7 @@ void WSECoreOperationsContext::OnLoad()
 		"lod_level");
 	
 	RegisterOperation("send_message_to_url_advanced", SendMessageToUrlAdvanced, Both, None, 2, 6,
-		"Sends a HTTP request to <0> with <1>. If the request succeeds, <2> will be called. The script will behave like game_receive_url_response, unless <4> is non-zero, in which case the script will receive no arguments and s0 will contain the full response. If the request fails, <3> will be called.",
+		"Sends a HTTP request to <0> with <1>. <0> may name a port (http://example.com:8080/api?x=1); https:// uses HTTPS and falls back to plain HTTP if the secure connection can't be made (no fallback when a port is given). If the request succeeds, <2> will be called. The script will behave like game_receive_url_response, unless <4> is non-zero, in which case the script will receive no arguments and s0 will contain the full response. If the request fails, <3> will be called.",
 		"url_string", "user_agent_string", "success_callback_script_no", "failure_callback_script_no", "skip_parsing", "timeout");
 	
 	RegisterOperation("mtsrand", Mtsrand, Both, None, 1, 1,
@@ -816,7 +846,7 @@ void WSECoreOperationsContext::OnLoad()
 		"format", "file");
 
 	RegisterOperation("send_post_message_to_url_advanced", SendPostMessageToUrlAdvanced, Both, None, 3, 7,
-		"Sends a HTTP POST (application/x-www-form-urlencoded) request to <0> with <1> and <2>. If the request succeeds, <3> will be called. The script will behave like game_receive_url_response, unless <5> is non-zero, in which case the script will receive no arguments and s0 will contain the full response. If the request fails, <4> will be called.",
+		"Sends a HTTP POST (application/x-www-form-urlencoded) request to <0> with <1> and <2>. <0> may name a port (http://example.com:8080/api?x=1); https:// uses HTTPS and falls back to plain HTTP if the secure connection can't be made (no fallback when a port is given). If the request succeeds, <3> will be called. The script will behave like game_receive_url_response, unless <5> is non-zero, in which case the script will receive no arguments and s0 will contain the full response. If the request fails, <4> will be called.",
 		"url_string", "user_agent_string", "post_data", "success_callback_script_no", "failure_callback_script_no", "skip_parsing", "timeout");
 
 	RegisterOperation("set_random_seed", SetRandomSeed, Both, None, 1, 1,

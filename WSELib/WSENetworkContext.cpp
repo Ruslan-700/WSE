@@ -4,168 +4,278 @@
 #include "fmod.h"
 #include "WSE.h"
 
-bool WSENetworkContext::http_request(const rgl::string &url, rgl::string &response, rgl::string &user_agent, int timeout)
+namespace
 {
-	bool error = true;
-	int hostIndex = url.index_of("//");
-
-	if (hostIndex >= 0)
-		hostIndex += 2;
-	else
-		hostIndex = 0;
-
-	int hostEndIndex;
-	int pathIndex = url.index_of('/', hostIndex);
-
-	if (pathIndex >= 0)
+	// Windows 7 and 8.0: WinHTTP offers no TLS 1.2 unless asked to (7 SP1 also
+	// needs KB3140245). 8.1 and later already do, and are left to their own
+	// defaults. RtlGetVersion, as GetVersionEx lies to an unmanifested exe.
+	bool NeedsExplicitTls12()
 	{
-		hostEndIndex = pathIndex;
-		pathIndex += 1;
-	}
-	else
-	{
-		pathIndex = url.length();
-		hostEndIndex = pathIndex;
-	}
+		static int needs = -1; // the same answer from any thread, so no lock
 
-	wchar_t *host = url.substr(hostIndex, hostEndIndex).to_utf8();
-	wchar_t *path = url.substr(pathIndex, url.length()).to_utf8();
-	wchar_t *userAgent = user_agent.to_utf8();
-	HINTERNET session = NULL;
-	HINTERNET connect = NULL;
-	HINTERNET request = NULL;
-	
-	session = WinHttpOpen(userAgent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0); // vanilla: honours the WinHTTP proxy (netsh winhttp)
-
-	if (session)
-		connect = WinHttpConnect(session, host, INTERNET_DEFAULT_PORT, 0);
-
-	if (connect)
-		request = WinHttpOpenRequest(connect, NULL, path, NULL, WINHTTP_NO_REFERER, NULL, 0);
-	
-	if (request)
-	{
-		WinHttpSetTimeouts(request, timeout, timeout, timeout, timeout);
-
-		if (WinHttpSendRequest(request, NULL, 0, NULL, 0, 0, NULL) && WinHttpReceiveResponse(request, NULL))
+		if (needs < 0)
 		{
-			DWORD numBytesAvailable = 0;
+			typedef LONG (WINAPI *RtlGetVersionFunc)(OSVERSIONINFOEXW *);
+			OSVERSIONINFOEXW version_info;
 
-			do
-			{
-				if (WinHttpQueryDataAvailable(request, &numBytesAvailable))
-				{
-					error = false;
+			ZeroMemory(&version_info, sizeof(version_info));
+			version_info.dwOSVersionInfoSize = sizeof(version_info);
 
-					if (numBytesAvailable > 0)
-					{
-						rgl::string dataRead;
-						DWORD numBytesRead = 0;
+			RtlGetVersionFunc rtl_get_version = (RtlGetVersionFunc)GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlGetVersion");
 
-						if (WinHttpReadData(request, dataRead.get_buffer(numBytesAvailable), numBytesAvailable, &numBytesRead))
-						{
-							dataRead.release_buffer(numBytesRead);
-							response += dataRead;
-						}
-					}
-				}
-			}
-			while (numBytesAvailable);
+			if (rtl_get_version && rtl_get_version(&version_info) == 0)
+				needs = (version_info.dwMajorVersion < 6 || (version_info.dwMajorVersion == 6 && version_info.dwMinorVersion < 3)) ? 1 : 0;
+			else
+				needs = 0;
 		}
 
-		WinHttpCloseHandle(request);
+		return needs == 1;
 	}
-	
-	if (connect) WinHttpCloseHandle(connect);
-	if (session) WinHttpCloseHandle(session);
-	rgl::_delete_vec(userAgent);
-	rgl::_delete_vec(path);
-	rgl::_delete_vec(host);
-	return error;
+
+	struct HttpTarget
+	{
+		rgl::string host;
+		rgl::string path;
+		INTERNET_PORT port;
+		bool https_scheme;
+	};
+
+	// Vanilla's split, unchanged: the host follows the first "//" and ends at
+	// the next '/', the path is everything after that '/' (WinHTTP puts the
+	// leading '/' back and escapes the rest). On top of it: an "https:" scheme
+	// and a ":port" at the end of the host. Vanilla passed "host:8080" whole
+	// as the host name, which WinHTTP rejects, so no working URL changes.
+	void ParseHttpUrl(const rgl::string &url, HttpTarget &target)
+	{
+		int hostIndex = url.index_of("//");
+		rgl::string scheme;
+
+		if (hostIndex >= 0)
+		{
+			scheme = url.substr(0, hostIndex).trimmed();
+			scheme.lower();
+			hostIndex += 2;
+		}
+		else
+		{
+			hostIndex = 0;
+		}
+
+		int hostEndIndex;
+		int pathIndex = url.index_of('/', hostIndex);
+
+		if (pathIndex >= 0)
+		{
+			hostEndIndex = pathIndex;
+			pathIndex += 1;
+		}
+		else
+		{
+			pathIndex = url.length();
+			hostEndIndex = pathIndex;
+		}
+
+		target.host = url.substr(hostIndex, hostEndIndex);
+		target.path = url.substr(pathIndex, url.length());
+		target.port = INTERNET_DEFAULT_PORT;
+		target.https_scheme = scheme == "https:";
+
+		int colonIndex = -1;
+
+		if (target.host.length() > 0 && target.host[0] == '[')
+		{
+			int closeIndex = target.host.index_of(']');
+
+			if (closeIndex >= 0 && closeIndex + 1 < target.host.length() && target.host[closeIndex + 1] == ':')
+				colonIndex = closeIndex + 1;
+		}
+		else
+		{
+			colonIndex = target.host.index_of(':');
+
+			if (colonIndex >= 0 && target.host.index_of(':', colonIndex + 1) >= 0) // bare IPv6 address, not a port
+				colonIndex = -1;
+		}
+
+		if (colonIndex < 0)
+			return;
+
+		int numDigits = target.host.length() - colonIndex - 1;
+
+		if (numDigits < 1 || numDigits > 5)
+			return;
+
+		int port = 0;
+
+		for (int i = colonIndex + 1; i < target.host.length(); ++i)
+		{
+			if (target.host[i] < '0' || target.host[i] > '9')
+				return;
+
+			port = port * 10 + (target.host[i] - '0');
+		}
+
+		if (port < 1 || port > 65535)
+			return;
+
+		target.port = (INTERNET_PORT)port;
+		target.host = target.host.substr(0, colonIndex);
+	}
+
+	// Errors that mean the TLS connection itself could not be made, before the
+	// server saw any request.
+	bool IsHttpsConnectError(DWORD error)
+	{
+		switch (error)
+		{
+		case ERROR_WINHTTP_CANNOT_CONNECT:
+		case ERROR_WINHTTP_CONNECTION_ERROR:
+		case ERROR_WINHTTP_SECURE_FAILURE:
+		case ERROR_WINHTTP_TIMEOUT:
+			return true;
+		}
+
+		return false;
+	}
+
+	// Returns true on failure, like the operations' callers expect. A null
+	// post_data sends a GET.
+	bool SendHttpRequest(const HttpTarget &target, bool secure, rgl::string &response, rgl::string &user_agent, int timeout, rgl::string *post_data, bool &request_sent, DWORD &last_error)
+	{
+		bool error = true;
+		wchar_t *host = target.host.to_utf8();
+		wchar_t *path = target.path.to_utf8();
+		wchar_t *userAgent = user_agent.to_utf8();
+		HINTERNET session = NULL;
+		HINTERNET connect = NULL;
+		HINTERNET request = NULL;
+
+		request_sent = false;
+		last_error = 0;
+		session = WinHttpOpen(userAgent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0); // vanilla: honours the WinHTTP proxy (netsh winhttp)
+
+		if (session && secure && NeedsExplicitTls12())
+		{
+			DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_1 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+
+			WinHttpSetOption(session, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols)); // refused without KB3140245: the default stays
+		}
+
+		if (session)
+			connect = WinHttpConnect(session, host, target.port, 0);
+
+		if (connect)
+			request = WinHttpOpenRequest(connect, post_data ? L"POST" : NULL, path, NULL, WINHTTP_NO_REFERER, NULL, secure ? WINHTTP_FLAG_SECURE : 0);
+
+		if (request)
+		{
+			WinHttpSetTimeouts(request, timeout, timeout, timeout, timeout);
+
+			if (secure)
+			{
+				// As vanilla's own HTTPS requests: certificate errors are ignored.
+				DWORD securityFlags = SECURITY_FLAG_IGNORE_CERT_CN_INVALID | SECURITY_FLAG_IGNORE_CERT_DATE_INVALID | SECURITY_FLAG_IGNORE_UNKNOWN_CA;
+
+				WinHttpSetOption(request, WINHTTP_OPTION_SECURITY_FLAGS, &securityFlags, sizeof(securityFlags));
+				WinHttpSetOption(request, WINHTTP_OPTION_CLIENT_CERT_CONTEXT, WINHTTP_NO_CLIENT_CERT_CONTEXT, 0);
+			}
+
+			BOOL sent;
+
+			if (post_data)
+			{
+				LPCWSTR additionalHeaders = L"Content-Type: application/x-www-form-urlencoded\r\n";
+				DWORD headersLength = -1;
+				LPSTR data = const_cast<char *>(post_data->c_str());
+				DWORD data_len = strlen(data);
+
+				sent = WinHttpSendRequest(request, additionalHeaders, headersLength, (LPVOID)data, data_len, data_len, NULL);
+			}
+			else
+			{
+				sent = WinHttpSendRequest(request, NULL, 0, NULL, 0, 0, NULL);
+			}
+
+			if (!sent)
+				last_error = GetLastError();
+
+			request_sent = sent != FALSE;
+
+			if (sent && WinHttpReceiveResponse(request, NULL))
+			{
+				// As WSE2: the reply counts only once it has been read to the end.
+				// A failed query or read ends the request as failed, instead of
+				// handing on a cut-off reply (or, for a failed query, retrying it
+				// forever with the last byte count, as the old loop did).
+				while (true)
+				{
+					DWORD numBytesAvailable = 0;
+
+					if (!WinHttpQueryDataAvailable(request, &numBytesAvailable))
+						break;
+
+					if (numBytesAvailable == 0)
+					{
+						error = false;
+						break;
+					}
+
+					rgl::string dataRead;
+					DWORD numBytesRead = 0;
+
+					if (!WinHttpReadData(request, dataRead.get_buffer(numBytesAvailable), numBytesAvailable, &numBytesRead))
+					{
+						dataRead.release_buffer(0);
+						break;
+					}
+
+					dataRead.release_buffer(numBytesRead);
+					response += dataRead;
+				}
+			}
+
+			WinHttpCloseHandle(request);
+		}
+
+		if (connect) WinHttpCloseHandle(connect);
+		if (session) WinHttpCloseHandle(session);
+		rgl::_delete_vec(userAgent);
+		rgl::_delete_vec(path);
+		rgl::_delete_vec(host);
+		return error;
+	}
+
+	bool HttpRequest(const rgl::string &url, rgl::string &response, rgl::string &given_user_agent, int timeout, rgl::string *post_data)
+	{
+		HttpTarget target;
+
+		ParseHttpUrl(url, target);
+
+		// As WSE2: an empty user agent gets the game's own.
+		rgl::string default_user_agent = "Mount Blade HTTP";
+		rgl::string &user_agent = given_user_agent.length() > 0 ? given_user_agent : default_user_agent;
+		bool request_sent = false;
+		DWORD last_error = 0;
+		bool error = SendHttpRequest(target, target.https_scheme, response, user_agent, timeout, post_data, request_sent, last_error);
+
+		// Before this, "https://" was ignored and the request went out as plain
+		// HTTP on port 80, and modules were written against that. If the TLS
+		// connection can't be made, do the same, unless the URL named a port.
+		if (error && !request_sent && target.https_scheme && target.port == INTERNET_DEFAULT_PORT && IsHttpsConnectError(last_error))
+			error = SendHttpRequest(target, false, response, user_agent, timeout, post_data, request_sent, last_error);
+
+		return error;
+	}
+}
+
+bool WSENetworkContext::http_request(const rgl::string &url, rgl::string &response, rgl::string &user_agent, int timeout)
+{
+	return HttpRequest(url, response, user_agent, timeout, nullptr);
 }
 
 bool WSENetworkContext::http_post_request(const rgl::string &url, rgl::string &response, rgl::string &user_agent, int timeout, rgl::string &post_data)
 {
-	bool error = true;
-	int hostIndex = url.index_of("//");
-
-	if (hostIndex >= 0)
-		hostIndex += 2;
-	else
-		hostIndex = 0;
-
-	int hostEndIndex;
-	int pathIndex = url.index_of('/', hostIndex);
-
-	if (pathIndex >= 0)
-	{
-		hostEndIndex = pathIndex;
-		pathIndex += 1;
-	}
-	else
-	{
-		pathIndex = url.length();
-		hostEndIndex = pathIndex;
-	}
-
-	wchar_t *host = url.substr(hostIndex, hostEndIndex).to_utf8();
-	wchar_t *path = url.substr(pathIndex, url.length()).to_utf8();
-	wchar_t *userAgent = user_agent.to_utf8();
-	HINTERNET session = NULL;
-	HINTERNET connect = NULL;
-	HINTERNET request = NULL;
-
-	session = WinHttpOpen(userAgent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0); // vanilla: honours the WinHTTP proxy (netsh winhttp)
-
-	if (session)
-		connect = WinHttpConnect(session, host, INTERNET_DEFAULT_PORT, 0);
-
-	if (connect)
-		request = WinHttpOpenRequest(connect, L"POST", path, NULL, WINHTTP_NO_REFERER, NULL, 0);
-
-	if (request)
-	{
-		WinHttpSetTimeouts(request, timeout, timeout, timeout, timeout);
-
-		LPCWSTR additionalHeaders = L"Content-Type: application/x-www-form-urlencoded\r\n";
-		DWORD headersLength = -1;
-		LPSTR data = const_cast<char *>(post_data.c_str());
-		DWORD data_len = strlen(data);
-
-		if (WinHttpSendRequest(request, additionalHeaders, headersLength, (LPVOID)data, data_len, data_len, NULL) && WinHttpReceiveResponse(request, NULL))
-		{
-			DWORD numBytesAvailable = 0;
-
-			do
-			{
-				if (WinHttpQueryDataAvailable(request, &numBytesAvailable))
-				{
-					error = false;
-
-					if (numBytesAvailable > 0)
-					{
-						rgl::string dataRead;
-						DWORD numBytesRead = 0;
-
-						if (WinHttpReadData(request, dataRead.get_buffer(numBytesAvailable), numBytesAvailable, &numBytesRead))
-						{
-							dataRead.release_buffer(numBytesRead);
-							response += dataRead;
-						}
-					}
-				}
-			} while (numBytesAvailable);
-		}
-
-		WinHttpCloseHandle(request);
-	}
-
-	if (connect) WinHttpCloseHandle(connect);
-	if (session) WinHttpCloseHandle(session);
-	rgl::_delete_vec(userAgent);
-	rgl::_delete_vec(path);
-	rgl::_delete_vec(host);
-	return error;
+	return HttpRequest(url, response, user_agent, timeout, &post_data);
 }
 
 DWORD WINAPI HTTPRequestThread(LPVOID param)
@@ -180,11 +290,36 @@ DWORD WINAPI HTTPRequestThread(LPVOID param)
 	{
 		conn->m_failed = WSE->Network.http_request(conn->m_url, conn->m_response, conn->m_user_agent, conn->m_timeout * 1000);
 	}
-	
+
+	// As vanilla and WSE2: the reply of a failed send_message_to_url is the
+	// text "ERROR", handed to game_receive_url_response like any other reply.
+	if (conn->m_failed && conn->m_vanilla_reply)
+	{
+		conn->m_response = "ERROR";
+		conn->m_failed = false;
+	}
+
 	EnterCriticalSection(&WSE->Network.m_http_critical_section);
 	WSE->Network.m_http_connections.push_back(conn);
 	LeaveCriticalSection(&WSE->Network.m_http_critical_section);
 	return EXIT_SUCCESS;
+}
+
+void StartHTTPRequest(HTTPConnection *conn)
+{
+	HANDLE hThread = CreateThread(NULL, 0, HTTPRequestThread, conn, 0, NULL);
+
+	if (hThread)
+	{
+		CloseHandle(hThread);
+		return;
+	}
+
+	// As WSE2: no thread, so the request failed; the failure callback still runs.
+	conn->m_failed = true;
+	EnterCriticalSection(&WSE->Network.m_http_critical_section);
+	WSE->Network.m_http_connections.push_back(conn);
+	LeaveCriticalSection(&WSE->Network.m_http_critical_section);
 }
 
 WSENetworkContext::WSENetworkContext()
@@ -444,6 +579,59 @@ void WSENetworkContext::ReceiveRemoteScript(wb::network_buffer *nbuf, int player
 	}
 }
 
+// send_message_to_url only.
+// Vanilla's test for a reply part (sub_452FE0): empty is 0, a '-' at the start
+// only sets the sign, CR and LF are skipped anywhere, any other non-digit
+// (spaces and '+' included) makes it a string. No overflow check: it wraps.
+static bool ParseVanillaReplyInteger(const rgl::string &part, int &value)
+{
+	const char *text = part.c_str();
+	unsigned int magnitude = 0;
+	bool negative = false;
+
+	for (int i = 0; i < part.length(); ++i)
+	{
+		char c = text[i];
+
+		if (i == 0 && c == '-')
+			negative = true;
+		else if (c >= '0' && c <= '9')
+			magnitude = magnitude * 10 + (c - '0');
+		else if (c != '\r' && c != '\n')
+			return false;
+	}
+
+	value = (int)(negative ? 0u - magnitude : magnitude);
+	return true;
+}
+
+// The advanced operations, as WSE2: empty is 0; otherwise, with the ends
+// trimmed, an optional '-' followed by at least one digit and nothing else.
+// A lone "-" or a part of spaces is a string.
+static bool ParseAdvancedReplyInteger(const rgl::string &part, int &value)
+{
+	if (part.length() == 0)
+	{
+		value = 0;
+		return true;
+	}
+
+	rgl::string trimmed = part.trimmed();
+	int start = (trimmed.length() > 0 && trimmed[0] == '-') ? 1 : 0;
+
+	if (trimmed.length() <= start)
+		return false;
+
+	for (int i = start; i < trimmed.length(); ++i)
+	{
+		if (!isdigit((unsigned char)trimmed[i]))
+			return false;
+	}
+
+	value = strtol(part.c_str(), NULL, 10);
+	return true;
+}
+
 void WSENetworkContext::HandleHTTPReplies()
 {
 	EnterCriticalSection(&m_http_critical_section);
@@ -471,10 +659,14 @@ void WSENetworkContext::HandleHTTPReplies()
 
 					for (int j = 0; j < num_parts; ++j)
 					{
-						if (parts[j].is_integer())
+						int value;
+
+						bool is_integer = conn->m_vanilla_reply ? ParseVanillaReplyInteger(parts[j], value) : ParseAdvancedReplyInteger(parts[j], value);
+
+						if (is_integer)
 						{
 							if (register_no < NUM_REGISTERS)
-								warband->basic_game.registers[register_no++] = strtol(parts[j].c_str(), NULL, 10);
+								warband->basic_game.registers[register_no++] = value;
 						}
 						else
 						{

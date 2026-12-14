@@ -33,6 +33,7 @@ struct HTTPConnection
 	bool m_raw;
 	bool m_post;
 	rgl::string m_post_data;
+	bool m_vanilla_reply = false; // send_message_to_url: a failed request is answered with "ERROR", parts are parsed as vanilla does
 };
 
 enum WSENetworkEventType
@@ -44,6 +45,7 @@ enum WSENetworkEventType
 };
 
 DWORD WINAPI HTTPRequestThread(LPVOID param);
+void StartHTTPRequest(HTTPConnection *conn); // takes ownership; if no thread starts, the request fails
 
 class WSENetworkContext : public WSEContext
 {
