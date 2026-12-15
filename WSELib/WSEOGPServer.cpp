@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <string>
 #include "WSE.h"
 #include "ogp/ogp_basictypes.h"
 #include "ogp/ogp_server.h"
@@ -10,6 +11,32 @@
 EOGP_Banned OGP_IsBanned(void *addr, int addr_len)
 {
 	return OGP_Banned_Not;
+}
+
+int OGP_GetLocalizedHostName(const void *sock_addr, int sock_addr_len, const char *default_host_name, char *out_host_name, int out_host_name_len)
+{
+	if (!out_host_name || out_host_name_len <= 0)
+		return 0;
+
+#if defined WARBAND_DEDICATED
+	if (sock_addr && sock_addr_len >= (int)sizeof(sockaddr_in))
+	{
+		const sockaddr_in *address = (const sockaddr_in *)sock_addr;
+
+		if (address->sin_family == AF_INET)
+		{
+			std::string localized_name;
+			if (WSE->Network.GetLocalizedServerName(ntohl(address->sin_addr.s_addr), true, localized_name))
+			{
+				strncpy_s(out_host_name, (size_t)out_host_name_len, localized_name.c_str(), _TRUNCATE);
+				return 1;
+			}
+		}
+	}
+#endif
+
+	strncpy_s(out_host_name, (size_t)out_host_name_len, default_host_name ? default_host_name : "", _TRUNCATE);
+	return 0;
 }
 
 void OGP_UpdateServerData(ogp_serverdata_t *data)

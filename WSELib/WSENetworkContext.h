@@ -1,7 +1,9 @@
 #pragma once
 
 #include <deque>
+#include <map>
 #include "WSEContext.h"
+#include "WSEGeoIP.h"
 #include "WSEOGPServer.h"
 #include "WSERCONServer.h"
 #include "warband.h"
@@ -71,6 +73,11 @@ public:
 	virtual void ReceiveRemoteScript(wb::network_buffer *nbuf, int player_no, int seq = 1, int cur_seq = 0);
 	void HandleHTTPReplies();
 	int MbnetGetSizeInBits(int value);
+#if defined WARBAND_DEDICATED
+	bool HandleSetLocalizedServerNameCommand(const rgl::string &command_line, std::string &result);
+	bool GetLocalizedServerName(unsigned int ipv4_host_order, bool http, std::string &name);
+	void LoadServerNameLocalization();
+#endif
 
 private:
 	void BroadcastServerOptions();
@@ -100,4 +107,13 @@ private:
 	bool m_filter_mods;
 	bool m_horse_ff;
 	bool m_show_xhair;
+#if defined WARBAND_DEDICATED
+	WSEGeoIP m_geoip;
+	std::map<std::string, std::string> m_localized_server_names;
+	CRITICAL_SECTION m_localized_server_name_critical_section;
+	bool m_server_name_localization_loaded;
+	bool m_server_name_localization_udp_enabled;
+	bool m_server_name_localization_http_enabled;
+	bool m_geo_log_enabled;
+#endif
 };

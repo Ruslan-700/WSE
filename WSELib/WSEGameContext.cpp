@@ -292,6 +292,16 @@ bool WSEGameContext::OnConsoleCommandReceived(rgl::string *text, rgl::string *re
 		return true;
 	}
 
+#if defined WARBAND_DEDICATED
+	std::string localized_server_name_result;
+
+	if (WSE->Network.HandleSetLocalizedServerNameCommand(ttext, localized_server_name_result))
+	{
+		*result = localized_server_name_result;
+		return true;
+	}
+#endif
+
 	if (!HasScript(WSE_SCRIPT_CONSOLE_COMMAND_RECEIVED))
 		return false;
 
@@ -386,4 +396,3 @@ void WSEGameContext::OnRglLogWrite(HANDLE hFile, const char *buf, int numChars)
 
 	free(data.str);
 }
-

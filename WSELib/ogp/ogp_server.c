@@ -330,7 +330,9 @@ static EOGP_Error OGP_ParseDefault1(parse_info_t* pPI, const ogp_uint8_t* pBufPo
 			if (SndServerInfoFields.bServerFlags)
 				OGP_SndBufAdd_VarBitArray(pPI, pSD->ServerInfo.ServerFlags);
 			if (SndServerInfoFields.bHostName) {
-				OGP_SndBufAdd_String(pPI, pSD->ServerInfo.HostName);
+				char HostName[256];
+				OGP_GetLocalizedHostName(pPI->SockAddr, pPI->SockAddrLen, pSD->ServerInfo.HostName, HostName, (int)sizeof(HostName));
+				OGP_SndBufAdd_String(pPI, HostName);
 				if (SndRequestFlags.bColoredNames) {
 					OGP_SndBufAdd_VarUINT8_32(pPI, pSD->ServerInfo.HostNameColorInfoLen);
 					OGP_SndBufAdd_Buf(pPI, pSD->ServerInfo.HostNameColorInfo, pSD->ServerInfo.HostNameColorInfoLen);
@@ -682,4 +684,3 @@ int OGP_ReceiveFrom(const void* __pBuf, size_t BufLen, void* SockAddr, int SockA
 
 	return true;
 }
-

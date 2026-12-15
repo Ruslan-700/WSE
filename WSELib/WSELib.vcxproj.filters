@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <Filter Include="Source Files">
@@ -186,6 +186,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="WSEHookManager.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="WSEGeoIP.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="WSEHooks.h">
@@ -399,6 +402,9 @@
     </ClCompile>
     <ClCompile Include="WSEGameContext.cpp">
       <Filter>Source Files\contexts</Filter>
+    </ClCompile>
+    <ClCompile Include="WSEGeoIP.cpp">
+      <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="WSEScreenContext.cpp">
       <Filter>Source Files\contexts</Filter>

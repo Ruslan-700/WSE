@@ -1,5 +1,8 @@
 #include "WSENetworkContext.h"
 
+#include <cctype>
+#include <cstring>
+#include <stdint.h>
 #include <winhttp.h>
 #include "fmod.h"
 #include "WSE.h"
@@ -322,16 +325,180 @@ void StartHTTPRequest(HTTPConnection *conn)
 	LeaveCriticalSection(&WSE->Network.m_http_critical_section);
 }
 
+static bool StartsWithCaseInsensitive(const std::string &str, const char *prefix)
+{
+	size_t prefix_length = strlen(prefix);
+
+	if (str.size() < prefix_length)
+		return false;
+
+	for (size_t i = 0; i < prefix_length; ++i)
+	{
+		if (tolower((unsigned char)str[i]) != tolower((unsigned char)prefix[i]))
+			return false;
+	}
+
+	return true;
+}
+
 WSENetworkContext::WSENetworkContext()
 {
 	m_cur_nbuf = nullptr;
 	m_ogp_server = nullptr;
 #if defined WARBAND_DEDICATED
 	m_rcon_server = nullptr;
+	m_server_name_localization_loaded = false;
+	m_server_name_localization_udp_enabled = false;
+	m_server_name_localization_http_enabled = false;
+	m_geo_log_enabled = false;
+	InitializeCriticalSectionAndSpinCount(&m_localized_server_name_critical_section, 1000);
 #endif
 	m_remote_scripting = false;
 	InitializeCriticalSectionAndSpinCount(&m_http_critical_section, 1000);
 }
+
+#if defined WARBAND_DEDICATED
+void WSENetworkContext::LoadServerNameLocalization()
+{
+	EnterCriticalSection(&m_localized_server_name_critical_section);
+
+	if (m_server_name_localization_loaded)
+	{
+		LeaveCriticalSection(&m_localized_server_name_critical_section);
+		return;
+	}
+
+	m_server_name_localization_loaded = true;
+
+	bool udp_enabled = WSE->SettingsIni.Bool("geoip", "bGeoServerNameUdp", true);
+	bool http_enabled = WSE->SettingsIni.Bool("geoip", "bGeoServerNameHttp", true);
+	m_geo_log_enabled = WSE->SettingsIni.Bool("geoip", "bGeoLog", true);
+
+	if (!udp_enabled && !http_enabled)
+	{
+		WSE->Log.Info("Server name localization disabled: bGeoServerNameUdp and bGeoServerNameHttp are both 0");
+		LeaveCriticalSection(&m_localized_server_name_critical_section);
+		return;
+	}
+
+	std::string path = WSE->GetPath() + "WSE2\\ip.mmdb";
+	std::string error;
+	if (!m_geoip.Load(path, error))
+	{
+		WSE->Log.Warning("Server name localization disabled: failed to load GeoIP database '%s': %s", path.c_str(), error.c_str());
+		LeaveCriticalSection(&m_localized_server_name_critical_section);
+		return;
+	}
+	m_server_name_localization_udp_enabled = udp_enabled;
+	m_server_name_localization_http_enabled = http_enabled;
+	WSE->Log.Info("Server name localization enabled (UDP: %s, HTTP: %s, GeoIP database: %s)", udp_enabled ? "on" : "off", http_enabled ? "on" : "off", path.c_str());
+	LeaveCriticalSection(&m_localized_server_name_critical_section);
+}
+
+bool WSENetworkContext::HandleSetLocalizedServerNameCommand(const rgl::string &command_line, std::string &result)
+{
+	std::string line(command_line.c_str(), command_line.length());
+
+	if (!StartsWithCaseInsensitive(line, "set_server_name_"))
+		return false;
+
+	const size_t prefix_length = strlen("set_server_name_");
+	size_t pos = prefix_length;
+	size_t language_start = pos;
+
+	while (pos < line.size() && !isspace((unsigned char)line[pos]))
+		++pos;
+
+	std::string language_token = line.substr(language_start, pos - language_start);
+
+	if (language_token.empty())
+	{
+		result = "Input is not correct for the command. Use set_server_name_<language> <name>.";
+		return true;
+	}
+
+	while (pos < line.size() && isspace((unsigned char)line[pos]))
+		++pos;
+
+	std::string server_name = line.substr(pos);
+
+	while (!server_name.empty() && isspace((unsigned char)server_name[server_name.size() - 1]))
+		server_name.erase(server_name.size() - 1);
+
+	if (server_name.empty())
+	{
+		WSE->Log.Warning("Server name localization: empty server name for language '%s' ignored", language_token.c_str());
+		result = "Server name cannot be empty.";
+		return true;
+	}
+
+	std::string language = WSEGeoIPNormalizeLanguage(language_token);
+	bool supported = WSEGeoIPIsSupportedLanguage(language);
+	bool truncated = false;
+	std::string stored_name = WSEGeoIPTruncateServerName(server_name, 49, truncated);
+
+	if (truncated)
+		WSE->Log.Warning("Server name localization: name for language '%s' exceeds 49 bytes and was truncated", language.c_str());
+
+	if (!supported)
+		WSE->Log.Warning("Server name localization: unknown language code '%s'", language.c_str());
+
+	EnterCriticalSection(&m_localized_server_name_critical_section);
+	m_localized_server_names[language] = stored_name;
+	LeaveCriticalSection(&m_localized_server_name_critical_section);
+
+	result = "Server name for language '" + language + "' is set.";
+
+	if (truncated)
+		result += " (truncated to 49 bytes)";
+
+	if (!supported)
+		result += " Warning: unknown language code.";
+
+	return true;
+}
+
+bool WSENetworkContext::GetLocalizedServerName(unsigned int ipv4_host_order, bool http, std::string &name)
+{
+	if (!m_server_name_localization_loaded)
+		LoadServerNameLocalization();
+
+	if (WSEGeoIPIsPrivateIPv4(ipv4_host_order))
+		return false;
+
+	EnterCriticalSection(&m_localized_server_name_critical_section);
+
+	bool enabled = http ? m_server_name_localization_http_enabled : m_server_name_localization_udp_enabled;
+
+	if (!enabled)
+	{
+		LeaveCriticalSection(&m_localized_server_name_critical_section);
+		return false;
+	}
+
+	std::string language;
+	std::string country;
+
+	if (m_geoip.LookupCountry(ipv4_host_order, country))
+		language = WSEGeoIPLanguageForCountry(country);
+
+	bool found = false;
+
+	if (!language.empty())
+	{
+		std::map<std::string, std::string>::const_iterator it = m_localized_server_names.find(language);
+
+		if (it != m_localized_server_names.end())
+		{
+			name = it->second;
+			found = true;
+		}
+	}
+
+	LeaveCriticalSection(&m_localized_server_name_critical_section);
+	return found;
+}
+#endif
 
 void WSENetworkContext::OnLoad()
 {
@@ -364,6 +531,11 @@ void WSENetworkContext::OnUnload()
 #if defined WARBAND_DEDICATED
 	delete m_rcon_server;
 	m_rcon_server = nullptr;
+	EnterCriticalSection(&m_localized_server_name_critical_section);
+	m_localized_server_names.clear();
+	LeaveCriticalSection(&m_localized_server_name_critical_section);
+	m_geoip.Unload();
+	DeleteCriticalSection(&m_localized_server_name_critical_section);
 #endif
 }
 
@@ -397,6 +569,9 @@ void WSENetworkContext::OnEvent(WSEContext *sender, WSEEvent evt, void *data)
 		if (m_break_compat)
 			WSE->Hooks.HookMemory(this, wb::addresses::network_manager_GoldNumBits_entry, 30, 4);
 
+#if defined WARBAND_DEDICATED
+		LoadServerNameLocalization();
+#endif
 		break;
 	case GameLoad:
 		m_num_bits_skin = MbnetGetSizeInBits(warband->face_generator.num_skins);
@@ -1026,7 +1201,45 @@ bool WSENetworkContext::OnServerNetworkMessageReceived(int type, int player_no, 
 				player.events.clear();
 				evt.type = wb::mce_server_info_steam;
 				evt.priority = 2;
-				nbuf.pack_string(mpdata.server_name, 50);
+				rgl::string server_name = mpdata.server_name;
+#if defined WARBAND_DEDICATED
+				unsigned int peer_ip = ntohl(player.mbnet_peer.address.ip.s_addr);
+				std::string localized_server_name;
+				if (GetLocalizedServerName(peer_ip, false, localized_server_name))
+					server_name = localized_server_name;
+
+				// Log UDP server-info queries (request/reply type, peer IP, GeoIP country/language, sent server name) when bGeoLog is enabled.
+				if (m_geo_log_enabled)
+				{
+					std::string log_country = "unknown";
+					std::string log_language = "-";
+
+					if (WSEGeoIPIsPrivateIPv4(peer_ip))
+					{
+						log_country = "private";
+					}
+					else if (m_geoip.LookupCountry(peer_ip, log_country))
+					{
+						log_language = WSEGeoIPLanguageForCountry(log_country);
+
+						if (log_language.empty())
+							log_language = "-";
+					}
+					else
+					{
+						log_country = "unknown";
+					}
+
+					WSE->Log.Info("ServerInfoDebug: request=%s reply=%s ip=%s country=%s language=%s server_name=%s",
+						type == wb::mse_server_info_request_steam ? "mse_server_info_request_steam" : "mse_server_info_request",
+						evt.type == wb::mce_server_info_steam ? "mce_server_info_steam" : "mce_server_info",
+						inet_ntoa(player.mbnet_peer.address.ip),
+						log_country.c_str(),
+						log_language.c_str(),
+						server_name.c_str());
+				}
+#endif
+				nbuf.pack_string(server_name, 50);
 				
 				if (m_break_compat)
 					nbuf.pack_uint32((m_compatible_multiplayer_version_no + WSE_NETCODE_VERSION) | (1 << 13), 14);
@@ -1114,8 +1327,47 @@ void WSENetworkContext::OnPopulateServerOptionsServerEvent(wb::multiplayer_event
 	PopulateServerOptionsServerEvent(evt);
 }
 
+#if defined WARBAND_DEDICATED
+static bool GetCurrentHttpPeerIPv4(unsigned int &ipv4_host_order)
+{
+	if (!warband)
+		return false;
+
+	const rgl::x86_register_set *registers = rgl::register_store::current_set;
+	if (!registers)
+		return false;
+
+	uintptr_t request_address = (uintptr_t)registers->edi;
+	uintptr_t first_address = (uintptr_t)&warband->network_manager.server_info_requests[0];
+	uintptr_t end_address = first_address + sizeof(warband->network_manager.server_info_requests);
+
+	if (request_address < first_address || request_address >= end_address)
+		return false;
+
+	if ((request_address - first_address) % sizeof(wb::server_info_request) != 0)
+		return false;
+
+	// The engine's server_info_request stores the peer sockaddr_in at +4;
+	// sin_family is at +4 and sin_addr (network byte order) is at +8.
+	const unsigned char *entry = (const unsigned char *)request_address;
+	const sockaddr_in *peer = (const sockaddr_in *)(entry + 4);
+
+	if (peer->sin_family != AF_INET)
+		return false;
+
+	ipv4_host_order = ntohl(peer->sin_addr.s_addr);
+	return true;
+}
+#endif
+
 void WSENetworkContext::XmlGetServerInfo(rgl::string &info)
 {
+	unsigned int http_peer_ip = 0;
+	bool has_http_peer = false;
+#if defined WARBAND_DEDICATED
+	has_http_peer = GetCurrentHttpPeerIPv4(http_peer_ip);
+#endif
+
 	if (WSE->Game.HasScript(WSE_SCRIPT_GET_SERVER_INFO))
 	{
 		warband->basic_game.trigger_result = 0;
@@ -1131,8 +1383,18 @@ void WSENetworkContext::XmlGetServerInfo(rgl::string &info)
 	tinyxml2::XMLPrinter printer;
 	printer.OpenElement("ServerStats");
 
+	std::string server_name = warband->multiplayer_data.server_name.c_str();
+#if defined WARBAND_DEDICATED
+	if (has_http_peer)
+	{
+		std::string localized_server_name;
+		if (GetLocalizedServerName(http_peer_ip, true, localized_server_name))
+			server_name = localized_server_name;
+	}
+#endif
+
 	printer.OpenElement("Name");
-	printer.PushText(warband->multiplayer_data.server_name.c_str());
+	printer.PushText(server_name.c_str());
 	printer.CloseElement();
 
 	printer.OpenElement("ModuleName");
