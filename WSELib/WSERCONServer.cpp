@@ -233,6 +233,7 @@ bool WSERCONServer::ReadRcon(Connection& conn)
 			EnterCriticalSection(&warband->network_manager.network_critical_section);
 			m_remote_command = true;
 			WSE->Game.ExecuteConsoleCommand(message, command);
+			m_remote_command = false; // commands handled before wse_console_command_received never consume the flag
 			LeaveCriticalSection(&warband->network_manager.network_critical_section);
 
 			if (message.str_length > 0)
