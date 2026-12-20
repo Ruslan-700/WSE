@@ -1401,7 +1401,6 @@ static std::vector<callback_def> libs =
 	{ "mobDebug", require_mobDebug },
 	{ "lsqlite3", luaopen_lsqlite3 },
 	{ "lanes.core", luaopen_lanes_core },
-	{ "lanes", require_luaLanes },
 	{ "regex", luaopen_regex }
 };
 
@@ -1430,6 +1429,15 @@ void register_wse_require_loader(lua_State *L)
 			lua_pushnumber(L, num_loaders + 1); //{package}, {loaders}, k
 			lua_pushcfunction(L, wse_require_loader); //{package}, {loaders}, k, func
 			lua_settable(L, -3); //{package}, {loaders}
+		}
+		lua_pop(L, 1);
+
+		//lanes.lua must be of the version of lanes.core, which is ours: modules ship older copies that crash it.
+		//Preloaded ones are looked up before files.
+		lua_getfield(L, -1, "preload"); //{package}, {preload}
+		if (lua_istable(L, -1)){
+			lua_pushcfunction(L, require_luaLanes);
+			lua_setfield(L, -2, "lanes");
 		}
 		lua_pop(L, 1);
 	}
