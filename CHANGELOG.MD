@@ -1,5 +1,12 @@
 # Changelog
 
+## v4.12.5
+- `send_message_to_url` and the advanced HTTP operations now support `https://` and a port in the address. HTTPS falls back to plain HTTP if the secure connection fails and no port is given.
+- A reply to an HTTP operation that breaks off now counts as a failed request, and a timeout of 0 in the advanced HTTP operations means the default 10 seconds.
+- Refuse lsqlite3's load_extension in the Lua sandbox.
+- Fixed a crash at start with modules that ship their own older copy of Lua Lanes.
+- Fixed the next server console command being reported to `wse_console_command_received` as remote after some RCON commands.
+
 ## v4.12.4
 - HTTP requests from wse operations now use the system proxy, as vanilla does.
 - Fixed `missile_get_cur_position` operation.
