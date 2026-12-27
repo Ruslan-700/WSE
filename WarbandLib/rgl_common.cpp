@@ -217,7 +217,7 @@ void rglWarning(const char *format, ...)
 	char warningMessage[2100];
 
 	va_start(ap, format);
-	vsprintf_s(message, format, ap);
+	_vsnprintf_s(message, _TRUNCATE, format, ap);
 	va_end(ap);
 	sprintf_s(warningMessage, "WARNING: %s", message);
 

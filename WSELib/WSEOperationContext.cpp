@@ -440,7 +440,7 @@ void WSEOperationContext::ScriptError(std::string format, ...) const
 	format = "WSE ERROR on operation " + m_descriptor->m_name + ": " + format;
 
 	va_start(ap, format);
-	vsprintf_s(buffer, 1024, format.c_str(), ap);
+	_vsnprintf_s(buffer, _TRUNCATE, format.c_str(), ap);
 	va_end(ap);
 	
 	wb::script::error(buffer);
@@ -454,7 +454,7 @@ void WSEOperationContext::WindowsAPIError(std::string format, ...) const
 	va_list ap;
 
 	va_start(ap, format);
-	vsprintf_s(buffer, 1024, format.c_str(), ap);
+	_vsnprintf_s(buffer, _TRUNCATE, format.c_str(), ap);
 	va_end(ap);
 
 	size_t cur_len = strlen(buffer);
@@ -466,7 +466,7 @@ void WSEOperationContext::WindowsAPIError(std::string format, ...) const
 		if (!FormatMessage(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM, nullptr, error, 0, (LPTSTR)&error_msg, 0, nullptr))
 			throw 0;
 		
-		sprintf_s(buffer + cur_len, 1024 - cur_len, " - error %d: %s", error, error_msg);
+		_snprintf_s(buffer + cur_len, 1024 - cur_len, _TRUNCATE, " - error %d: %s", error, error_msg);
 		LocalFree(error_msg);
 	}
 

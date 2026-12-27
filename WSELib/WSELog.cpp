@@ -95,7 +95,8 @@ void WSELog::Log(const std::string &format, va_list ap)
 
 	char message[8192];
 
-	vsprintf_s(message, format.c_str(), ap);
+	// Cut at the size of the buffer: vsprintf_s ends the process on a text that does not fit.
+	_vsnprintf_s(message, _TRUNCATE, format.c_str(), ap);
 	
 	m_stream << std::string(message) << std::endl;
 	m_stream.flush();

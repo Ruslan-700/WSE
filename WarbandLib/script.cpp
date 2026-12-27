@@ -6,9 +6,11 @@ using namespace wb;
 
 void script::error(const char *message)
 {
-	char buf[1024];
+	char buf[2100];
 
-	sprintf_s(buf, "%s; LINE NO: %d:", message, warband->cur_statement_no);
+	// A long message is cut, and before the line number rather than after it: sprintf_s would end
+	// the process instead.
+	sprintf_s(buf, "%.2000s; LINE NO: %d:", message, warband->cur_statement_no);
 #if defined WARBAND
 	warband->window_manager.display_message(buf, 0xFFFF5555, 0);
 #endif

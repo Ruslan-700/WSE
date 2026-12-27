@@ -24,13 +24,16 @@ void WSEScreenContext::Message(unsigned int color, std::string format, ...)
 	
 	va_start(ap, format);
 
-	DWORD chars_written = vsprintf_s(buffer, 1023, format.c_str(), ap);
+	// One short of the buffer: the dedicated server puts a line break after it.
+	_vsnprintf_s(buffer, sizeof(buffer) - 1, _TRUNCATE, format.c_str(), ap);
 
 	va_end(ap);
 
 #if defined WARBAND
 	warband->window_manager.display_message(buffer, color, false);
 #elif defined WARBAND_DEDICATED
+	DWORD chars_written = strlen(buffer);
+
 	buffer[chars_written++] = '\n';
 	buffer[chars_written] = '\0';
 

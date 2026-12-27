@@ -28,7 +28,7 @@ void gPrintf(const char *format, ...)
 	va_list args;
 
 	va_start(args, format);
-	vsprintf_s(buf, format, args);
+	_vsnprintf_s(buf, _TRUNCATE, format, args);
 	va_end(args);
 
 	gPrint(buf);
@@ -40,7 +40,7 @@ void gPrintf(const std::string &format, ...)
 	va_list args;
 
 	va_start(args, format);
-	vsprintf_s(buf, format.c_str(), args);
+	_vsnprintf_s(buf, _TRUNCATE, format.c_str(), args);
 	va_end(args);
 
 	gPrint(buf);
@@ -53,21 +53,23 @@ int traceback(lua_State *L)
 	FILETIME ltime;
 	//structure to store local time (local time in 64 bits)
 	FILETIME ftTimeStamp;
-	char msg[1024];//to store TimeStamp information
+	char timeText[64];//to store TimeStamp information
 	GetSystemTimeAsFileTime(&ftTimeStamp); //Gets the current system time
 
 	FileTimeToLocalFileTime(&ftTimeStamp, &ltime);//convert in local time and store in ltime
 	FileTimeToSystemTime(&ltime, &stime);//convert in system time and store in stime
 
 	const char *err = lua_tostring(L, -1);
-	sprintf_s(msg, "%s\n#Time: %d:%d:%d:%d", err, stime.wHour, stime.wMinute, stime.wSecond, stime.wMilliseconds);
+	std::string msg = err ? err : "(error object is not a string)";
+	sprintf_s(timeText, "\n#Time: %d:%d:%d:%d", stime.wHour, stime.wMinute, stime.wSecond, stime.wMilliseconds);
+	msg += timeText;
 	lua_pop(L, 1);
 
 	lua_getfield(L, LUA_GLOBALSINDEX, "debug");
 	lua_getfield(L, -1, "traceback");
 	lua_remove(L, -2); // remove debug table
 
-	lua_pushstring(L, msg);
+	lua_pushstring(L, msg.c_str());
 	lua_pushinteger(L, 2);
 
 	lua_call(L, 2, 1);
@@ -1244,7 +1246,7 @@ void checkTableStructure(lua_State *L, int sIndex, std::string structure)
 
 	std::string errMsg = "bad table, ";
 	if (!_checkTableStructure(L, sIndex, structure, 1, structure.length() - 2, "table", errMsg))
-		luaL_error(L, errMsg.c_str());
+		luaL_error(L, "%s", errMsg.c_str());
 }
 /************   table arg checking end   ************/
 

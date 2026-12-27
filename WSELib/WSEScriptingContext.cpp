@@ -183,7 +183,7 @@ bool WSEScriptingContext::ExecuteStatementBlock(wb::operation_manager *operation
 	{
 		char buf[512];
 
-		sprintf_s(buf, "At %s.", operation_manager->id.c_str());
+		_snprintf_s(buf, _TRUNCATE, "At %s.", operation_manager->id.c_str());
 #if defined WARBAND
 		warband->window_manager.display_message(buf, 0xFFFF5555, 0);
 #endif
@@ -354,7 +354,7 @@ bool WSEScriptingContext::ExecuteStatementBlock(wb::operation_manager *operation
 			{
 				char buf[512];
 
-				sprintf_s(buf, "At %s.", operation_manager->id.c_str());
+				_snprintf_s(buf, _TRUNCATE, "At %s.", operation_manager->id.c_str());
 #if defined WARBAND
 				warband->window_manager.display_message(buf, 0xFFFF5555, 0);
 #endif

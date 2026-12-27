@@ -77,7 +77,7 @@ rgl::string format(const char *format, ...)
 	char buffer[2048];
 
 	va_start(ap, format);
-	vsprintf_s(buffer, format, ap);
+	_vsnprintf_s(buffer, _TRUNCATE, format, ap);
 	va_end(ap);
 	return buffer;
 }

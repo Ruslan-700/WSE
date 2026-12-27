@@ -440,7 +440,7 @@ void FEval(WSEFloatingPointOperationsContext *context)
 	}
 	catch (mu::Parser::exception_type &e)
 	{
-		context->ScriptError(e.GetMsg());
+		context->ScriptError("%s", e.GetMsg().c_str());
 	}
 }
 
@@ -562,7 +562,7 @@ mu::value_type *muVarFactory(const char *name, void *user_data)
 	
 	char buf[256];
 
-	sprintf_s(buf, "Unrecognized variable: %s", name);
+	_snprintf_s(buf, _TRUNCATE, "Unrecognized variable: %s", name);
 	throw mu::Parser::exception_type(buf);
 }
 

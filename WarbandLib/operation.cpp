@@ -226,7 +226,7 @@ void operation_manager::analyze()
 			{
 				char buf[512];
 
-				sprintf_s(buf, "Amount of nested loops in %s is greater than %d", this->id.c_str(), MAX_NUM_NESTED_LOOPS);
+				_snprintf_s(buf, _TRUNCATE, "Amount of nested loops in %s is greater than %d", this->id.c_str(), MAX_NUM_NESTED_LOOPS);
 				wb::script::error(buf);
 			}
 
@@ -236,7 +236,7 @@ void operation_manager::analyze()
 			{
 				char buf[512];
 
-				sprintf_s(buf, "Unmatched else_try in %s, line %d", this->id.c_str(), i);
+				_snprintf_s(buf, _TRUNCATE, "Unmatched else_try in %s, line %d", this->id.c_str(), i);
 				wb::script::error(buf);
 			}
 			else
@@ -256,7 +256,7 @@ void operation_manager::analyze()
 			{
 				char buf[512];
 
-				sprintf_s(buf, "Unmatched try_end in %s, line %d", this->id.c_str(), i);
+				_snprintf_s(buf, _TRUNCATE, "Unmatched try_end in %s, line %d", this->id.c_str(), i);
 				wb::script::error(buf);
 			}
 			else
