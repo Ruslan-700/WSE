@@ -357,6 +357,7 @@ lua_State *lj_state_new(lua_State *L)
   L1->stacksize = 0;
   setmref(L1->stack, NULL);
   L1->cframe = NULL;
+  L1->get_sandboxed_path = L->get_sandboxed_path; /* wse mod. A coroutine is not zeroed: inherit it */
   /* NOBARRIER: The lua_State is new (marked white). */
   setgcrefnull(L1->openupval);
   setmrefr(L1->glref, L->glref);
